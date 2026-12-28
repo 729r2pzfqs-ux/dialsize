@@ -11,7 +11,7 @@ import os
 import re
 import shutil
 import urllib.parse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from itertools import combinations
 
@@ -133,6 +133,15 @@ def with_brand(brand, name):
     return f"{brand} {name}"
 
 
+def fit(options, limit):
+    """First option that fits in limit characters (they run longest to shortest)."""
+    return next((o for o in options if len(o) <= limit), options[-1])
+
+
+def plural(n, noun, plural_noun):
+    return f"{n} {noun if n == 1 else plural_noun}"
+
+
 # Spec-sheet phrases dropped from long names for compact display (compare pages)
 SHORT_NAME_DROP = [
     r"\([^)]*\)",                      # variant details: "(Black, Steel Bracelet)"
@@ -171,6 +180,64 @@ def fmt_lug_width(watch):
     return "Integrated" if watch.get("integrated_bracelet") else "N/A"
 
 
+def ref_suffix(watch, name_key):
+    """The name with "(reference)" appended, unless the name already is the reference."""
+    return watch[name_key] if watch["name"] == watch["reference"] else f"{watch[name_key]} ({watch['reference']})"
+
+
+def watch_title(w):
+    full, short, core = w["name_with_ref"], w["short_with_ref"], ref_suffix(w, "core_name")
+    return fit([f"{full} Dimensions | DialSize", f"{full} Dimensions", f"{short} Dimensions | DialSize",
+                f"{short} Dimensions", f"{core} Dimensions", f"{core} Size",
+                f"{w['brand']} {w['reference']} Dimensions"], 60)
+
+
+def watch_desc(w):
+    d = w.get("dimensions", {})
+    dims = (f"{fmt_mm(d.get('diameter_mm'))} diameter, {fmt_mm(d.get('lug_to_lug_mm'))} lug-to-lug, "
+            f"{fmt_mm(d.get('thickness_mm'))} thick")
+    return fit([f"{w['name_with_ref']} dimensions: {dims}. Complete specs and wrist fit guide.",
+                f"{w['short_with_ref']} dimensions: {dims}. Complete specs and wrist fit guide.",
+                f"{w['short_with_ref']} dimensions: {dims}. Specs and wrist fit.",
+                f"{ref_suffix(w, 'core_name')}: {dims}. Specs and wrist fit."], 160)
+
+
+def compare_names(w1, w2):
+    """Short names for a comparison: the second drops a repeated brand."""
+    second = w2["core_name"]
+    if w1["brand"] == w2["brand"] and second.startswith(w2["brand"] + " ") and w2["name"] != w2["reference"]:
+        second = second[len(w2["brand"]) + 1:]
+    return w1["core_name"], second
+
+
+def compare_title(w1, w2, names_unique):
+    """names_unique: no other comparison page shares this pair of names, so the
+    title does not need the references to tell the pages apart."""
+    a, b = compare_names(w1, w2)
+    full = f"{w1['short_with_ref']} vs {w2['short_with_ref']}"
+    options = [f"{full} Size Comparison | DialSize", f"{full} Size Comparison"]
+    if names_unique:
+        options += [f"{a} vs {b} Size Comparison", f"{a} vs {b} Size", f"{a} vs {b}"]
+    options += [f"{a} {w1['reference']} vs {b} {w2['reference']} Size",
+                f"{a} {w1['reference']} vs {b} {w2['reference']}",
+                f"{a} {w1['reference']} vs {w2['reference']} Size" if w1["core_name"] == w2["core_name"] else full]
+    options.append(f"{w1['brand']} {w1['reference']} vs {w2['reference']} Size")
+    return fit(options, 60)
+
+
+def compare_desc(w1, w2, dims_text):
+    a, b = compare_names(w1, w2)
+    full = f"{w1['short_with_ref']} vs {w2['short_with_ref']}"
+    refs = f"{a} {w1['reference']} vs {b} {w2['reference']}"
+    if w1["core_name"] == w2["core_name"]:
+        refs = f"{a} {w1['reference']} vs {w2['reference']}"
+    return fit([f"{full}: {dims_text}. Side-by-side size comparison with overlay diagram and full specs.",
+                f"{full}: {dims_text}. Size overlay and full specs.",
+                f"{refs}: {dims_text}. Size overlay and full specs.",
+                f"{refs}: {dims_text}.",
+                f"{w1['brand']} {w1['reference']} vs {w2['reference']}: {dims_text}."], 160)
+
+
 def affiliate_links(watch):
     """Retailer search links for a watch."""
     return {
@@ -192,7 +259,7 @@ def affiliate_ebay(watch):
 
 def affiliate_jomashop(query):
     q = urllib.parse.quote_plus(query)
-    return f"https://www.jomashop.com/catalogsearch/result/?q={q}"
+    return f"https://www.jomashop.com/search?q={q}"
 
 
 def affiliate_chrono24(brand, ref):
@@ -511,6 +578,8 @@ def load_all_data():
             # "Casio GA-110-1A" already contains the reference; others get it appended
             w["name_with_ref"] = (w["full_name"] if w["name"] == w["reference"]
                                   else f"{w['full_name']} ({w['reference']})")
+            # Shortest readable name, for page titles: "Omega Aqua Terra 150M"
+            w["core_name"] = re.sub(r"\s+\d+(\.\d+)?\s?mm$", "", w["short_name"])
             w["short_with_ref"] = (w["short_name"] if w["name"] == w["reference"]
                                    else f"{w['short_name']} ({w['reference']})")
             all_watches.append(w)
@@ -691,7 +760,7 @@ GUIDES = [
     {
         "slug": "watches-under-40mm",
         "title": "Best Watches Under 40mm for Small Wrists",
-        "meta_title": "Best Watches Under 40mm (2026) | Compact Luxury Watches | DialSize",
+        "meta_title": "Best Watches Under 40mm (2026) | Compact Picks | DialSize",
         "meta_desc": "Complete guide to the best watches under 40mm diameter. Perfect for smaller wrists or those who prefer compact timepieces.",
         "filter": lambda w: safe_float(w.get("dimensions", {}).get("diameter_mm")) > 0 and safe_float(w.get("dimensions", {}).get("diameter_mm")) < 40,
         "intro": "Not everyone wants a dinner-plate on their wrist. Watches under 40 mm wear elegantly on slimmer wrists and look proportionally balanced on just about anyone. This guide covers every watch in our database that comes in under that threshold, from luxury Swiss pieces to affordable Japanese movements.",
@@ -700,7 +769,7 @@ GUIDES = [
     {
         "slug": "thinnest-dive-watches",
         "title": "Thinnest Dive Watches",
-        "meta_title": "Thinnest Dive Watches (2026) | Slim Divers That Wear Like Dress Watches | DialSize",
+        "meta_title": "Thinnest Dive Watches (2026) | Slim 200m+ Divers | DialSize",
         "meta_desc": "Find the thinnest dive watches with at least 200m water resistance. Slim enough for daily wear without sacrificing capability.",
         "filter": lambda w: safe_float(w.get("case", {}).get("water_resistance_m")) >= 200 and safe_float(w.get("dimensions", {}).get("thickness_mm")) > 0,
         "sort_key": lambda w: safe_float(w.get("dimensions", {}).get("thickness_mm"), 99),
@@ -710,7 +779,7 @@ GUIDES = [
     {
         "slug": "watches-with-20mm-lug-width",
         "title": "Watches with 20mm Lug Width",
-        "meta_title": "All Watches with 20mm Lug Width (2026) | Strap Compatibility Guide | DialSize",
+        "meta_title": "Watches with 20mm Lug Width (2026) | Strap Guide | DialSize",
         "meta_desc": "Every watch with 20mm lug width in our database. The most common strap size — find compatible watches and strap options.",
         "filter": lambda w: safe_int(w.get("dimensions", {}).get("lug_width_mm")) == 20,
         "intro": "20 mm is the most popular lug width in the watch industry. If you have a favorite 20 mm strap or bracelet, these are all the watches it will fit.",
@@ -719,8 +788,8 @@ GUIDES = [
     {
         "slug": "watches-under-47mm-lug-to-lug",
         "title": "Watches Under 47mm Lug-to-Lug",
-        "meta_title": "Watches Under 47mm Lug-to-Lug (2026) | Best for Small Wrists | DialSize",
-        "meta_desc": "Every watch under 47mm lug-to-lug in our database. The most wrist-friendly dimension for compact proportions.",
+        "meta_title": "Watches Under 47mm Lug-to-Lug (2026) | DialSize",
+        "meta_desc": "Every watch under 47mm lug-to-lug in our database, the dimension that matters most for small wrists. Diameter and thickness listed too.",
         "filter": lambda w: safe_float(w.get("dimensions", {}).get("lug_to_lug_mm")) > 0 and safe_float(w.get("dimensions", {}).get("lug_to_lug_mm")) < 47,
         "intro": "Lug-to-lug distance is the single most important dimension for wrist fit. Watches under 47 mm lug-to-lug will sit comfortably on wrists as small as 6 inches (15 cm) without overhanging.",
         "content": "<h2>Why Lug-to-Lug Matters More Than Diameter</h2><p>A 42 mm watch with 46 mm lug-to-lug can wear smaller than a 38 mm watch with 49 mm lugs. The lug-to-lug measurement determines whether the watch \"bridges\" past the edges of your wrist — and that is the primary visual cue for whether a watch is too large.</p><h2>The Rule of Thumb</h2><p>Your lug-to-lug distance should ideally be less than the width of your wrist (measured across the top). For a 6-inch wrist, that is roughly 50 mm; for 6.5 inches, about 53 mm. Going under 47 mm gives comfortable margin for most people.</p>",
@@ -728,8 +797,8 @@ GUIDES = [
     {
         "slug": "thinnest-automatic-watches",
         "title": "Thinnest Automatic Watches",
-        "meta_title": "Thinnest Automatic Watches (2026) | Ultra-Slim Mechanical Watches | DialSize",
-        "meta_desc": "The thinnest automatic and mechanical watches available. Sorted by case thickness for slim wrist presence.",
+        "meta_title": "Thinnest Automatic Watches (2026) | Ultra-Slim | DialSize",
+        "meta_desc": "The thinnest automatic and mechanical watches in our database, sorted by case thickness, with diameter and lug-to-lug for each.",
         "filter": lambda w: (w.get("movement", {}).get("type") or "").lower() in ("automatic", "manual") and safe_float(w.get("dimensions", {}).get("thickness_mm")) > 0,
         "sort_key": lambda w: safe_float(w.get("dimensions", {}).get("thickness_mm"), 99),
         "intro": "Thin watches are the hallmark of refined horology. These automatic and manual-wind watches represent the slimmest mechanical options in our database.",
@@ -738,8 +807,8 @@ GUIDES = [
     {
         "slug": "lightest-titanium-watches",
         "title": "Lightest Titanium Watches",
-        "meta_title": "Lightest Titanium Watches (2026) | Featherweight Timepieces | DialSize",
-        "meta_desc": "The lightest watches in our database, focusing on titanium and lightweight materials. Comfortable all-day wear.",
+        "meta_title": "Lightest Titanium Watches (2026), by Weight | DialSize",
+        "meta_desc": "The lightest watches in our database, sorted by weight: titanium, resin and carbon cases, with diameter and lug-to-lug for each model.",
         "filter": lambda w: "titanium" in (w.get("case", {}).get("material") or "").lower() or (safe_float(w.get("dimensions", {}).get("weight_bracelet_g")) > 0 and safe_float(w.get("dimensions", {}).get("weight_bracelet_g")) < 80) or "resin" in (w.get("case", {}).get("material") or "").lower() or "carbon" in (w.get("case", {}).get("material") or "").lower(),
         "sort_key": lambda w: safe_float(w.get("dimensions", {}).get("weight_bracelet_g"), 999),
         "intro": "For all-day comfort, nothing beats a lightweight watch. Titanium, carbon fiber, and resin cases dramatically reduce wrist fatigue. These are the lightest options in our database.",
@@ -749,7 +818,7 @@ GUIDES = [
         "slug": "best-watches-for-small-wrists",
         "title": "Best Watches for Small Wrists (Under 7 Inch)",
         "meta_title": "Best Watches for Small Wrists Under 7\" (2026) | DialSize",
-        "meta_desc": "Curated picks for wrists under 7 inches. Focused on lug-to-lug distance, thickness, and overall proportions.",
+        "meta_desc": "Watches that fit wrists under 7 inches, chosen by lug-to-lug distance, thickness and overall proportions. Full dimensions for each pick.",
         "filter": lambda w: safe_float(w.get("dimensions", {}).get("lug_to_lug_mm")) > 0 and safe_float(w.get("dimensions", {}).get("lug_to_lug_mm")) <= 49,
         "intro": "Having a wrist under 7 inches is completely normal — it is roughly the male average. The key is choosing watches with proportions that match, not just a small diameter.",
         "content": "<h2>The Three Numbers That Matter</h2><p>Forget marketing sizes. These three measurements determine how a watch actually wears on a smaller wrist:</p><ol><li><strong>Lug-to-lug distance (most important):</strong> Should be less than your wrist width. Under 49 mm works for most sub-7-inch wrists.</li><li><strong>Thickness:</strong> Under 13 mm is ideal. Thick watches look disproportionate on slimmer wrists.</li><li><strong>Diameter:</strong> 36-41 mm is the sweet spot, but L2L matters more.</li></ol><h2>How We Picked</h2><p>Every watch below has a lug-to-lug distance of 49 mm or less, making them suitable for wrists in the 6-7 inch range.</p>",
@@ -757,7 +826,7 @@ GUIDES = [
     {
         "slug": "watches-40-42mm",
         "title": "Best Watches Between 40-42mm",
-        "meta_title": "Best Watches 40-42mm (2026) | The Modern Sweet Spot | DialSize",
+        "meta_title": "Best Watches 40-42mm (2026) | The Sweet Spot | DialSize",
         "meta_desc": "All watches between 40-42mm diameter — the modern sweet spot. Large enough for presence, small enough for comfort.",
         "filter": lambda w: safe_float(w.get("dimensions", {}).get("diameter_mm")) >= 40 and safe_float(w.get("dimensions", {}).get("diameter_mm")) <= 42,
         "intro": "The 40-42 mm range is the modern Goldilocks zone. Large enough for a strong wrist presence, small enough to fit most wrists comfortably. This is where the majority of popular sport and dive watches live.",
@@ -1115,7 +1184,7 @@ REFERENCE_TEMPLATE = r"""{% extends "base.html" %}
 <div class="spec-row"><div class="spec-label">Diameter</div><div class="spec-value">{{ dims.diameter }}</div></div>
 <div class="spec-row"><div class="spec-label">Lug-to-Lug</div><div class="spec-value">{{ dims.lug_to_lug }}</div></div>
 <div class="spec-row"><div class="spec-label">Thickness</div><div class="spec-value">{{ dims.thickness }}</div></div>
-<div class="spec-row"><div class="spec-label">Lug Width</div><div class="spec-value">{{ dims.lug_width }}</div></div>
+<div class="spec-row"><div class="spec-label">Lug Width</div><div class="spec-value">{% if dims.lug_width_url %}<a href="{{ dims.lug_width_url }}">{{ dims.lug_width }}</a>{% else %}{{ dims.lug_width }}{% endif %}</div></div>
 {% if dims.weight_bracelet %}<div class="spec-row"><div class="spec-label">Weight</div><div class="spec-value">{{ dims.weight_bracelet }}</div></div>{% endif %}
 {% if dims.weight_head %}<div class="spec-row"><div class="spec-label">Weight (head only)</div><div class="spec-value">{{ dims.weight_head }}</div></div>{% endif %}
 </div>
@@ -1213,7 +1282,7 @@ REFERENCE_TEMPLATE = r"""{% extends "base.html" %}
 <div class="container">
 <h2 class="section-title">Compare</h2>
 <div class="card-grid">
-{% for cl in compare_links[:4] %}
+{% for cl in compare_links %}
 <div class="card">
 <h3><a href="/compare/{{ cl.slug }}/">vs {{ cl.other_name }}</a></h3>
 <p>{{ cl.other_dims }}</p>
@@ -1776,7 +1845,7 @@ class SiteGenerator:
             canonical = self.url(f"{bs}/index.html")
             html = self.env.get_template("brand.html").render(
                 meta_title=f"{brand['brand']} Watch Dimensions & Specs | DialSize",
-                meta_desc=f"Complete dimensions for all {brand['brand']} watches. Diameter, lug-to-lug, thickness, and lug width for {len(brand_watches)} references.",
+                meta_desc=f"Case dimensions for {len(brand_watches)} {brand['brand']} watches: diameter, lug-to-lug, thickness and lug width in mm, listed by collection and reference.",
                 canonical=canonical,
                 brand=brand,
                 collections=coll_list,
@@ -1813,8 +1882,10 @@ class SiteGenerator:
 
             canonical = self.url(f"{bs}/{cs}/index.html")
             html = self.env.get_template("collection.html").render(
-                meta_title=f"{with_brand(brand_name, coll_name)} Dimensions & Specs | DialSize",
-                meta_desc=f"All {with_brand(brand_name, coll_name)} dimensions compared. {len(coll_watches)} references with diameter, lug-to-lug, and thickness specs.",
+                meta_title=fit([f"{with_brand(brand_name, coll_name)} Dimensions & Specs | DialSize",
+                                f"{with_brand(brand_name, coll_name)} Dimensions & Specs",
+                                f"{with_brand(brand_name, coll_name)} Dimensions"], 60),
+                meta_desc=f"{with_brand(brand_name, coll_name)} dimensions for {plural(len(coll_watches), 'reference', 'references')}: diameter, lug-to-lug, thickness and lug width in mm, plus material and water resistance.",
                 canonical=canonical,
                 brand=brand_name,
                 brand_slug=bs,
@@ -1855,6 +1926,7 @@ class SiteGenerator:
                 "lug_to_lug": fmt_mm(d.get("lug_to_lug_mm")),
                 "thickness": fmt_mm(d.get("thickness_mm")),
                 "lug_width": fmt_lug_width(w),
+                "lug_width_url": f"/lug-width/{int(d['lug_width_mm'])}mm/" if d.get("lug_width_mm") is not None else None,
                 "weight_bracelet": fmt_g(d.get("weight_bracelet_g")) if d.get("weight_bracelet_g") else None,
                 "weight_head": fmt_g(d.get("weight_head_g")) if d.get("weight_head_g") else None,
             }
@@ -1970,8 +2042,8 @@ class SiteGenerator:
             }
 
             html = self.env.get_template("reference.html").render(
-                meta_title=f"{w['name_with_ref']} Dimensions | DialSize",
-                meta_desc=f"{w['full_name']} dimensions: {fmt_mm(d.get('diameter_mm'))} diameter, {fmt_mm(d.get('lug_to_lug_mm'))} lug-to-lug, {fmt_mm(d.get('thickness_mm'))} thick. Complete specs and wrist fit guide.",
+                meta_title=watch_title(w),
+                meta_desc=watch_desc(w),
                 canonical=canonical,
                 w=w,
                 dims=dims,
@@ -2001,6 +2073,7 @@ class SiteGenerator:
     # -- Compare pages --
     def gen_compare_pages(self):
         print(f"Generating {len(self.comparisons)} compare pages...")
+        name_pairs = Counter((w1["core_name"], w2["core_name"]) for w1, w2, _ in self.comparisons)
         for w1, w2, slug in self.comparisons:
             d1 = w1.get("dimensions", {})
             d2 = w2.get("dimensions", {})
@@ -2073,8 +2146,8 @@ class SiteGenerator:
 
             canonical = self.url(f"compare/{slug}/index.html")
             html = self.env.get_template("compare.html").render(
-                meta_title=f"{w1['short_with_ref']} vs {w2['short_with_ref']} Size Comparison | DialSize",
-                meta_desc=f"{w1['short_with_ref']} vs {w2['short_with_ref']}: {dims_text}. Side-by-side size comparison with overlay diagram and full specs.",
+                meta_title=compare_title(w1, w2, name_pairs[(w1["core_name"], w2["core_name"])] == 1),
+                meta_desc=compare_desc(w1, w2, dims_text),
                 canonical=canonical,
                 w1=w1,
                 w2=w2,
@@ -2157,7 +2230,7 @@ class SiteGenerator:
             canonical = self.url(f"lug-width/{width}mm/index.html")
             html = self.env.get_template("lug_width.html").render(
                 meta_title=f"Watches with {width}mm Lug Width | DialSize",
-                meta_desc=f"All {len(lw_watches)} watches with {width}mm lug width. Find compatible straps and see full specs.",
+                meta_desc=f"{plural(len(lw_watches), 'watch', 'watches')} with a {width}mm lug width, listed with case diameter, lug-to-lug and thickness. Check which {width}mm straps fit your watch.",
                 canonical=canonical,
                 width=width,
                 watches=rows,
@@ -2174,7 +2247,7 @@ class SiteGenerator:
         canonical = self.url("lug-width/index.html")
         html = self.env.get_template("lug_width_index.html").render(
             meta_title="Watches by Lug Width — Strap Size Finder | DialSize",
-            meta_desc=f"Browse {total} watches by lug width, from {widths[0]['width']}mm to {widths[-1]['width']}mm. Find every watch that fits your straps.",
+            meta_desc=f"Browse {total} watches by lug width, from {widths[0]['width']}mm to {widths[-1]['width']}mm. Pick your strap size to see every watch that fits it, with full case dimensions.",
             canonical=canonical,
             widths=widths,
             total=total,
@@ -2285,7 +2358,7 @@ class SiteGenerator:
         canonical = self.url("privacy/index.html")
         html = self.env.get_template("static_page.html").render(
             meta_title="Privacy Policy | DialSize",
-            meta_desc="DialSize.com privacy policy. Learn how we handle your data, cookies, analytics, and advertising.",
+            meta_desc="DialSize privacy policy: what data we collect, how we use cookies, analytics and advertising, and how to contact us about your data.",
             canonical=canonical,
             page_title="Privacy Policy",
             page_content=privacy_content,
